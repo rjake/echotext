@@ -1,0 +1,13 @@
+[project]
+name = "vectorizing-columns"
+version = "0.1.0"
+description = "Vectorize CSV column values and identify similar ones using TF-IDF and cosine similarity"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=2.2.6",
+    "pandas>=2.3.3",
+    "plotly>=6.5.0",
+    "scikit-learn>=1.7.2",
+    "streamlit>=1.51.0"
+]

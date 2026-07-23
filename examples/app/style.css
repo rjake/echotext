@@ -1,0 +1,44 @@
+.diff {
+    font-family: monospace;
+    font-size: 12px;
+    border-collapse: collapse;
+    width: 100%;
+    background-color: white;
+}
+.diff td {
+    background-color: white;
+    color: black;
+    padding: 2px 5px;
+    vertical-align: top;
+    white-space: pre-wrap;
+    word-wrap: break-word;
+}
+.diff th {
+    background-color: #e0e0e0;
+    color: black;
+    font-weight: bold;
+    text-align: center;
+    padding: 5px;
+}
+.diff_header {
+    background-color: #e0e0e0;
+    color: black;
+    font-weight: bold;
+    text-align: center;
+}
+.diff_next {
+    visibility: hidden;
+}
+.diff_add {
+    background-color: #d4ffd4;
+    color: black;
+}
+.diff_chg {
+    background-color: #ffd35c;
+    color: black;
+    font-weight: bold;
+}
+.diff_sub {
+    background-color: #ffd4d4;
+    color: black;
+}
