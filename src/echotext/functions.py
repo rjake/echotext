@@ -28,7 +28,8 @@ class PreparedData:
     """
 
     def __init__(self, df, text_column, identifier_column,
-                 unique_texts, unique_original_texts, unique_indices, original_count):
+                 unique_texts, unique_original_texts, unique_indices, original_count,
+                 unique_members=None):
         """
         Initialize PreparedData.
 
@@ -40,6 +41,8 @@ class PreparedData:
             unique_original_texts: List of unique original texts (for display)
             unique_indices: List of original row indices
             original_count: Total count before deduplication
+            unique_members: List (aligned with unique_indices) of ALL original row
+                indices that share each unique normalized text (None = one row each)
         """
         self._df = df
         self._text_column = text_column
@@ -48,6 +51,7 @@ class PreparedData:
         self._unique_original_texts = unique_original_texts
         self._unique_indices = unique_indices
         self._original_count = original_count
+        self._unique_members = unique_members
 
         # Vectorization results (None until vectorize() is called)
         self._vectors = None
@@ -82,6 +86,11 @@ class PreparedData:
     def unique_indices(self):
         """List of original row indices."""
         return self._unique_indices
+
+    @property
+    def unique_members(self):
+        """All original row indices behind each unique text (aligned with unique_indices)."""
+        return self._unique_members or [[i] for i in self._unique_indices]
 
     @property
     def original_count(self):
@@ -219,7 +228,7 @@ class SimilarPairs:
         """
         """
         df = self.df
-        target_id = df['id_1'][line],
+        target_id = df['id_1'][line]
         compare_id = df['id_2'][line]
         similarity = str(df['similarity'][line] * 100)[:4]
 
@@ -316,6 +325,63 @@ class Clusters:
             'text_column': self._text_column
         }
 
+    def annotate(self, groupby_column=None, cross_group_column=None):
+        """
+        Flag clusters using attributes of the underlying source rows.
+
+        Counts use ALL source rows, including exact duplicates that prepare_data
+        collapsed into one text. NaN counts as its own distinct value.
+
+        Adds (only for the columns supplied):
+            cluster_n_records      source rows in the cluster
+            cluster_n_groupby      distinct groupby_column values
+            cluster_n_cross_group  distinct cross_group_column values
+            shares_groupby         True if some group appears more than once in the cluster
+            crosses_groups         True if the cluster spans >1 cross_group_column value
+
+        Returns:
+            New Clusters instance (original is unchanged)
+        """
+        attrs = {k: c for k, c in {'groupby': groupby_column, 'cross_group': cross_group_column}.items() if c}
+        if self._df.empty or not attrs:
+            return self
+
+        missing = [c for c in attrs.values() if c not in self._original_df.columns]
+        if missing:
+            raise ValueError(f"Column(s) not found in source DataFrame: {missing}")
+
+        exploded = self._df[['cluster_id', 'source_rows']].explode('source_rows')
+        stats = (
+            exploded
+            .assign(**{k: exploded['source_rows'].map(self._original_df[c]) for k, c in attrs.items()})
+            .groupby('cluster_id')
+            .agg(cluster_n_records=('source_rows', 'size'),
+                 **{f'cluster_n_{k}': (k, lambda s: s.nunique(dropna=False)) for k in attrs})
+        )
+
+        flags = {
+            'groupby': ('shares_groupby', lambda x: x['cluster_n_records'] > x['cluster_n_groupby']),
+            'cross_group': ('crosses_groups', lambda x: x['cluster_n_cross_group'] > 1),
+        }
+        stale = ['cluster_n_records', 'cluster_n_groupby', 'cluster_n_cross_group', 'shares_groupby', 'crosses_groups']
+        d = (
+            self._df.drop(columns=stale, errors='ignore')
+            .join(stats, on='cluster_id')
+            .assign(**{name: f for k, (name, f) in flags.items() if k in attrs})
+        )
+
+        return Clusters(d, self._original_df, self._identifier_column, self._text_column)
+
+    def filter(self, *flags):
+        """
+        Keep only clusters where every named flag column is True.
+
+        Example:
+            clusters.annotate(groupby_column='asset_id', cross_group_column='asset_type') \\
+                    .filter('shares_groupby', 'crosses_groups')
+        """
+        d = self._df[self._df[list(flags)].all(axis=1)].reset_index(drop=True)
+        return Clusters(d, self._original_df, self._identifier_column, self._text_column)
 
     def diff_by_cluster_id(self, cluster_id, title = None, biggest_diff_first=True):
         df = self.df
@@ -336,7 +402,7 @@ class Clusters:
         
         # extract the required values for that row
         
-        target_values = df.iloc[target_row_index].to_dict()
+        target_values = df.loc[target_row_index].to_dict()
         
         target_id = target_values['item_id']
         compare_id = target_values['closest_match_id']
@@ -364,7 +430,7 @@ class Clusters:
     def diff_by_line(self, line = 0, title = None):
         df = self.df
         cluster_id = df.at[line, 'cluster_id']
-        res = self.diff_by_cluster_id(self, cluster_id = cluster_id, title = title)
+        res = self.diff_by_cluster_id(cluster_id = cluster_id, title = title)
         return res
 
 
@@ -434,10 +500,10 @@ class CrossGroupMatches:
             }
 
         # Calculate matches per source item
-        matches_per_item = self._df.groupby('source_index').size()
+        matches_per_item = self._df.groupby('source_id').size()
 
         return {
-            'num_source_items': self._df['source_index'].nunique(),
+            'num_source_items': self._df['source_id'].nunique(),
             'total_matches': len(self._df),
             'avg_matches_per_item': matches_per_item.mean(),
             'avg_similarity': self._df['similarity'].mean(),
@@ -460,7 +526,7 @@ class CrossGroupMatches:
         'match_text': match['match_text']
         """
         df = self.df
-        target_id = df['source_id'][line],
+        target_id = df['source_id'][line]
         compare_id = df['match_id'][line]
         similarity = str(df['similarity'][line] * 100)[:4]
 
@@ -482,8 +548,8 @@ class CrossGroupMatches:
     
     def diff_by_id(self, id, title = None):
         df = self.df
-        line = df.loc[df['id_1'] == id]
-        res = self.diff(self, line, title = title)
+        line = df.index[df['source_id'] == id][0]
+        res = self.diff(line = line, title = title)
         return res
 
 
@@ -522,7 +588,7 @@ def normalize_text(text, normalize_case=True, normalize_whitespace=True, normali
     return text
 
 
-def vectorize_text(texts, max_features=None, ngram_range=(1, 3)):
+def vectorize_text(texts, max_features=None, ngram_range=(1, 3), token_pattern=DEFAULT_TOKEN_PATTERN):
     """
     Vectorize text using TF-IDF.
 
@@ -530,6 +596,8 @@ def vectorize_text(texts, max_features=None, ngram_range=(1, 3)):
         texts: List of text strings
         max_features: Maximum number of features (None = unlimited)
         ngram_range: Tuple of (min_n, max_n) for n-grams
+        token_pattern: Regex defining what counts as a token. Use at most one
+            capture group (sklearn keeps only the first); prefer (?:...) for grouping.
 
     Returns:
         Tuple of (vectors, vectorizer)
@@ -537,6 +605,7 @@ def vectorize_text(texts, max_features=None, ngram_range=(1, 3)):
     vectorizer = TfidfVectorizer(
         max_features=max_features,
         ngram_range=ngram_range,
+        token_pattern=token_pattern,
         lowercase=True,
         strip_accents='unicode'
     )
@@ -612,6 +681,7 @@ def find_clusters(prepared, threshold=0.9):
     identifier_column = prepared.identifier_column
     text_column = prepared.text_column
 
+    members = prepared.unique_members
     similarity_matrix = cosine_similarity(vectors)
     n = len(texts)
 
@@ -677,7 +747,8 @@ def find_clusters(prepared, threshold=0.9):
                 'closest_match_score': match_score,
                 'cluster_avg_similarity': avg_similarity,
                 'cluster_min_similarity': min_similarity,
-                'cluster_max_similarity': max_similarity
+                'cluster_max_similarity': max_similarity,
+                'source_rows': members[idx]
             }
 
             rows.append(row)
@@ -882,12 +953,16 @@ def prepare_data(df, text_column, identifier_column=None,
     unique_texts = []
     unique_original_texts = []
     unique_indices = []
+    unique_members = []  # every row index that collapsed into each unique text
     for idx, norm_text, orig_text in zip(original_indices, normalized_texts, original_texts):
         if norm_text not in seen:
             seen[norm_text] = len(unique_texts)
             unique_texts.append(norm_text)
             unique_original_texts.append(orig_text)
             unique_indices.append(idx)
+            unique_members.append([idx])
+        else:
+            unique_members[seen[norm_text]].append(idx)
 
     return PreparedData(
         df=df,
@@ -896,14 +971,15 @@ def prepare_data(df, text_column, identifier_column=None,
         unique_texts=unique_texts,
         unique_original_texts=unique_original_texts,
         unique_indices=unique_indices,
-        original_count=len(texts)
+        original_count=len(texts),
+        unique_members=unique_members
     )
 
 
 
 def analyze_similarity(df, text_column, similarity_threshold=0.8, cluster_threshold=0.9,
                       normalize_case=True, normalize_whitespace=True, normalize_linebreaks=True,
-                      max_features=None, ngram_range=(1, 3)):
+                      max_features=None, ngram_range=(1, 3), token_pattern=DEFAULT_TOKEN_PATTERN):
     """
     Main analysis function that performs complete similarity analysis.
 
@@ -917,6 +993,7 @@ def analyze_similarity(df, text_column, similarity_threshold=0.8, cluster_thresh
         normalize_linebreaks: Normalize line breaks
         max_features: Maximum TF-IDF features (None = unlimited)
         ngram_range: Tuple of (min_n, max_n) for n-grams
+        token_pattern: Regex defining what counts as a token
 
     Returns:
         Dict containing:
@@ -929,42 +1006,23 @@ def analyze_similarity(df, text_column, similarity_threshold=0.8, cluster_thresh
             - clusters: List of clusters
             - stats: Dict of statistics
     """
-    # Prepare data
-    unique_texts, unique_original_texts, unique_indices, original_count = prepare_data(
-        df, text_column, normalize_case, normalize_whitespace, normalize_linebreaks
-    )
+    # Prepare and vectorize
+    prepared = prepare_data(
+        df, text_column,
+        normalize_case=normalize_case,
+        normalize_whitespace=normalize_whitespace,
+        normalize_linebreaks=normalize_linebreaks
+    ).vectorize(max_features=max_features, ngram_range=ngram_range, token_pattern=token_pattern)
 
-    # Vectorize
-    vectors, vectorizer = vectorize_text(
-        unique_texts,
-        max_features=max_features,
-        ngram_range=ngram_range
-    )
+    unique_texts = prepared.unique_texts
+    unique_original_texts = prepared.unique_original_texts
+    unique_indices = prepared.unique_indices
+    original_count = prepared.original_count
+    vectors, vectorizer = prepared.vectors, prepared.vectorizer
 
-    # Calculate similarity matrix
     similarity_matrix = cosine_similarity(vectors)
-
-    # Find similar pairs
-    similar_pairs = find_similar_pairs(
-        vectors,
-        unique_indices,
-        unique_texts,
-        threshold=similarity_threshold,
-        df=df,
-        identifier_column=None,
-        text_column=text_column
-    )
-
-    # Find clusters
-    clusters = find_clusters(
-        vectors,
-        unique_indices,
-        unique_texts,
-        threshold=cluster_threshold,
-        df=df,
-        identifier_column=None,
-        text_column=text_column
-    )
+    similar_pairs = find_similar_pairs(prepared, threshold=similarity_threshold)
+    clusters = find_clusters(prepared, threshold=cluster_threshold)
 
     # Calculate statistics from the cluster DataFrame
     clusters_df = clusters.df if not clusters.df.empty else pd.DataFrame()
@@ -999,5 +1057,3 @@ def analyze_similarity(df, text_column, similarity_threshold=0.8, cluster_thresh
         'clusters': clusters,
         'stats': stats
     }
-
-
