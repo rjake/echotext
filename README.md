@@ -28,21 +28,25 @@ import echotext as et
 # pd.set_option('display.max_columns', None)
 
 # Load your data
-df = pd.read_csv("...")
+df = pd.read_csv("./examples/mock-input.csv")
 
 # Prepare data and vectorize
-prepared = et.prepare_data(df, text_column='QUERY_TEXT', identifier_column='QUERY_IDENTIFIER')
-prepared.vectorize(ngram_range=(1, 3))
-
-# Find similar pairs with fluent interface
-pairs = et.find_similar_pairs(prepared, threshold=0.5)
-pairs.describe()
-pairs.df.head()
+prepared = et.prepare_data(df, text_column='text', identifier_column='id')
+prepared.vectorize(
+    ngram_range=(1, 3),
+    token_pattern=r"[A-Za-z_]\w*|\d+|[^\s\w]"   # identifiers, numbers, and punctuation as tokens
+)
 
 # Find clusters
-clusters = et.find_clusters(prepared, threshold=0.9)
+base_clusters = et.find_clusters(prepared, threshold=0.9)
+clusters = base_clusters.annotate(groupby_column='source_name', cross_group_column='source_type')
+
+clusters.df.query('not shares_groupby')                          # some group appears 2+ times in the cluster
+clusters.df.query('crosses_groups')                          # cluster spans 2+ cross_group values
+clusters.filter('shares_groupby', 'crosses_groups')  
+
 clusters.describe()
-clusters.df.head()
+clusters.df.head(n=2)
 #clusters_df = clusters#display_columns=['source', 'category'])
 
 # Find cross-group matches
@@ -55,6 +59,12 @@ matches = et.find_cross_group_matches(
 matches.describe()
 matches.df.head()
 matches_export = matches.as_df(display_columns=['category'])
+
+# Find similar pairs with fluent interface
+pairs = et.find_similar_pairs(prepared, threshold=0.5)
+pairs.describe()
+pairs.df.head()
+
 ```
 
 ## Features
