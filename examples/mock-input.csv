@@ -1,0 +1,10 @@
+id,text,source_name,source_type
+s1,"select a, b, c, d, e from some_table where load_date > '2020-01-01' and status = 'active'",app1,app
+s2,"select a, b, c, d, e from some_table where load_date > '2020-02-01' and status = 'active'",app1,app
+s3,"select a, b, c, d, e from some_table where load_date > '2020-03-01' and status = 'active'",app1,app
+t1,"select a, b, c, d, e from some_table where load_date > '2020-01-01' and status != 'active'",tbl1,table
+t2,"select a, b, c, d, e from some_table where load_date > '2020-01-01' and status = 'active'",tbl2,table
+t3,"select w, x, y, z from some_table where load_date > '2020-01-01' and status = 'active'",tbl3,table
+lone,completely different text about something else entirely here,x,table
+n1,"select w, x, y, z from some_table where load_date > '2020-01-01' and status != 'active'",,table
+n2,"select w, x, y, z from some_table where load_date > '2020-02-01' and status = 'active'",,table
