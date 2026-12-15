@@ -11,6 +11,9 @@ from echotext.view_diff import view_diff
 import re
 
 
+DEFAULT_TOKEN_PATTERN = r"(?u)\b\w\w+\b"  # sklearn's default: words of 2+ characters
+
+
 # Data Preparation Class -------------------------------------------------------
 
 class PreparedData:
@@ -112,7 +115,7 @@ class PreparedData:
         """Check if data has been vectorized."""
         return self._vectors is not None
 
-    def vectorize(self, max_features=None, ngram_range=(1, 3)):
+    def vectorize(self, max_features=None, ngram_range=(1, 3), token_pattern=DEFAULT_TOKEN_PATTERN):
         """
         Vectorize the prepared text using TF-IDF.
 
@@ -122,6 +125,7 @@ class PreparedData:
         Args:
             max_features: Maximum number of features (None = unlimited)
             ngram_range: Tuple of (min_n, max_n) for n-grams
+            token_pattern: Regex defining what counts as a token (see TfidfVectorizer)
 
         Returns:
             self (for method chaining)
@@ -129,7 +133,8 @@ class PreparedData:
         self._vectors, self._vectorizer = vectorize_text(
             self._unique_texts,
             max_features=max_features,
-            ngram_range=ngram_range
+            ngram_range=ngram_range,
+            token_pattern=token_pattern
         )
         return self
 
